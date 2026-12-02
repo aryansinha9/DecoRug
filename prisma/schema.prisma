@@ -1,0 +1,681 @@
+// Decorug Castle Hill — single database shared by the public website and the
+// staff dashboard (blueprint §15: "every piece of information lives in one
+// place and shows up everywhere it's needed").
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Staff, sessions, audit
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum Role {
+  OWNER // Owner or manager: everything
+  SALES // Products, stock, enquiries, customers, tasks
+  CONTENT // Guides, FAQs and product descriptions only
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         Role      @default(SALES)
+  active       Boolean   @default(true)
+  failedLogins Int       @default(0)
+  lockedUntil  DateTime?
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sessions          Session[]
+  auditLogs         AuditLog[]
+  stockMovements    StockMovement[]
+  assignedEnquiries Enquiry[]         @relation("EnquiryAssignee")
+  enquiryNotes      EnquiryNote[]
+  enquiryActivity   EnquiryActivity[]
+  tasksAssigned     Task[]            @relation("TaskAssignee")
+  tasksCreated      Task[]            @relation("TaskCreator")
+  approvedAdvice    AdviceBlock[]
+}
+
+model Session {
+  id         String   @id // sha256 of the cookie token; the raw token is never stored
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  userAgent  String?
+  ip         String?
+
+  @@index([userId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String // e.g. "product.update", "stock.adjust", "enquiry.status"
+  entityType String
+  entityId   String?
+  summary    String
+  data       Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Catalogue
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum ProductCategory {
+  RUG
+  FLOORING
+  CARPET
+}
+
+enum ProductStatus {
+  DRAFT
+  PUBLISHED
+  HIDDEN
+  DISCONTINUED
+}
+
+enum RugShape {
+  RECTANGLE
+  ROUND
+  RUNNER
+  OTHER
+}
+
+enum PileHeight {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum PriceBand {
+  BUDGET
+  MID
+  PREMIUM
+}
+
+/// Flooring and carpet "types" (hybrid, laminate, wool, nylon …). Each one has a
+/// type page built from the same nine-part template (blueprint §8.2 / §9.2).
+model ProductType {
+  id             String          @id @default(cuid())
+  category       ProductCategory
+  slug           String
+  name           String
+  tagline        String?
+  heroImageUrl   String?
+  whatIsIt       String? // markdown
+  benefits       String? // markdown
+  considerations String? // markdown
+  whereItSuits   String? // markdown
+  feelsLike      String? // carpet: one line on what it feels like
+  // Comparison grid on the overview page (§8.1 section 3) — general and fair.
+  compareLook    String?
+  compareFeel    String?
+  compareWater   String?
+  compareComfort String?
+  comparePrice   String?
+  compareRooms   String?
+  published      Boolean         @default(true)
+  sortOrder      Int             @default(0)
+  seoTitle       String?
+  seoDescription String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  products Product[]
+  faqs     Faq[]
+
+  @@unique([category, slug])
+}
+
+/// Ready-made rug views (e.g. "Neutral rugs", "Runners"). A collection is the
+/// All Rugs page with filters already applied (§5).
+model Collection {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  name           String
+  intro          String?
+  imageUrl       String?
+  filters        Json // CatalogueFilters shape, see src/lib/catalogue/filters.ts
+  published      Boolean  @default(true)
+  showInMenu     Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  seoTitle       String?
+  seoDescription String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model Product {
+  id          String          @id @default(cuid())
+  category    ProductCategory
+  slug        String
+  name        String
+  brand       String?
+  range       String? // supplier collection / range name
+  status      ProductStatus   @default(DRAFT)
+  featured    Boolean         @default(false)
+  sortOrder   Int             @default(0)
+  description String? // markdown
+
+  // Shared descriptive attributes (filters + Finder + assistant)
+  styles       String[] // contemporary, modern, traditional, minimalist, textured, abstract
+  colours      String[] // cream, beige, grey, brown, black, blue, green, multi …
+  rooms        String[] // living, bedroom, dining, hallway, office, outdoor, kitchen …
+  material     String? // rugs: wool, synthetic, cotton, blend
+  construction String?
+  origin       String?
+  care         String? // markdown, verified care information
+
+  // Rug look and feel
+  shape       RugShape?
+  pileHeight  PileHeight?
+  patterned   Boolean?
+  tone        String? // light | dark | mid
+  naturalLook Boolean?
+
+  // Lifestyle claims — only set when the product data backs them (§1 "Never overpromise").
+  lifestyle String[] // easy-care, pets, kids, high-traffic, soft-underfoot
+
+  // Flooring / carpet
+  typeId         String?
+  type           ProductType? @relation(fields: [typeId], references: [id], onDelete: SetNull)
+  colourName     String? // e.g. "Coastal Oak"
+  bestFor        String? // "Best for" line
+  feelsLike      String? // carpet: "Soft and plush"
+  priceBand      PriceBand?
+  priceFromCents Int? // flooring/carpet "from $X per m²"
+  priceUnit      String? // "m²", "lin m"
+  specs          Json? // category-specific spec sheet, see src/lib/catalogue/specs.ts
+  sampleInStore  Boolean      @default(true)
+
+  seoTitle       String?
+  seoDescription String?
+  publishedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  variants     ProductVariant[]
+  images       ProductImage[]
+  documents    ProductDocument[]
+  advice       AdviceBlock[]
+  faqs         Faq[]
+  enquiryItems EnquiryItem[]
+
+  @@unique([category, slug])
+  @@index([category, status])
+}
+
+/// One rug size. Inventory is tracked per size, not per rug (§13).
+model ProductVariant {
+  id             String   @id @default(cuid())
+  productId      String
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku            String   @unique
+  widthCm        Int
+  lengthCm       Int
+  label          String? // optional override, e.g. "Runner 80 × 300"
+  stock          Int      @default(0)
+  priceCents     Int?
+  madeToOrder    Boolean  @default(false)
+  active         Boolean  @default(true)
+  stockCheckedAt DateTime @default(now())
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  movements    StockMovement[]
+  enquiryItems EnquiryItem[]
+
+  @@index([productId])
+}
+
+enum StockReason {
+  SOLD_IN_STORE
+  SOLD_ONLINE
+  DELIVERY_RECEIVED
+  RESERVED
+  DAMAGED
+  COUNT_CORRECTION
+  STOCK_CHECK // confirms the count without changing it
+}
+
+model StockMovement {
+  id        String         @id @default(cuid())
+  variantId String
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  oldQty    Int
+  newQty    Int
+  reason    StockReason
+  note      String?
+  userId    String?
+  user      User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  enquiryId String?
+  createdAt DateTime       @default(now())
+
+  @@index([variantId, createdAt])
+  @@index([createdAt])
+}
+
+enum ImageKind {
+  FULL
+  DETAIL
+  EDGE
+  ROOM
+  SCALE
+  INSTALLED
+  SAMPLE
+  OTHER
+}
+
+model ProductImage {
+  id         String    @id @default(cuid())
+  productId  String
+  product    Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url        String
+  storageKey String?
+  alt        String?
+  kind       ImageKind @default(OTHER)
+  sortOrder  Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  @@index([productId, sortOrder])
+}
+
+model ProductDocument {
+  id         String   @id @default(cuid())
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  title      String
+  url        String
+  storageKey String?
+  createdAt  DateTime @default(now())
+}
+
+enum AdviceKind {
+  WHERE_IT_WORKS
+  CHOOSING_SIZE
+  COLOUR_PAIRING
+  LIVING_WITH_IT
+  CARE
+}
+
+/// Advice blocks on a product page (§6). Written from verified facts, approved
+/// by a staff member before they go live.
+model AdviceBlock {
+  id           String     @id @default(cuid())
+  productId    String
+  product      Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  kind         AdviceKind
+  body         String
+  approved     Boolean    @default(false)
+  approvedById String?
+  approvedBy   User?      @relation(fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt   DateTime?
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([productId, kind])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Content
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum GuideSection {
+  RUGS
+  FLOORING
+  CARPET
+  GENERAL
+}
+
+model Guide {
+  id             String       @id @default(cuid())
+  slug           String       @unique
+  title          String
+  section        GuideSection
+  summary        String?
+  body           String // markdown
+  heroImageUrl   String?
+  published      Boolean      @default(false)
+  sortOrder      Int          @default(0)
+  seoTitle       String?
+  seoDescription String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+}
+
+enum FaqTopic {
+  RUGS
+  FLOORING
+  CARPET
+  DELIVERY
+  QUOTES
+  SHOWROOM
+  GENERAL
+}
+
+model Faq {
+  id         String       @id @default(cuid())
+  question   String
+  answer     String // markdown
+  topic      FaqTopic
+  typeId     String?
+  type       ProductType? @relation(fields: [typeId], references: [id], onDelete: SetNull)
+  productId  String?
+  product    Product?     @relation(fields: [productId], references: [id], onDelete: SetNull)
+  showOnHome Boolean      @default(false)
+  published  Boolean      @default(true)
+  sortOrder  Int          @default(0)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+}
+
+/// Policies and other simple pages (privacy, delivery, returns, terms).
+model Page {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  title          String
+  body           String // markdown
+  published      Boolean  @default(false)
+  seoDescription String?
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+}
+
+/// Real customer reviews only — never placeholders (§4 notes).
+model Review {
+  id         String    @id @default(cuid())
+  author     String
+  rating     Int
+  body       String
+  source     String    @default("Google")
+  sourceUrl  String?
+  reviewedAt DateTime?
+  published  Boolean   @default(true)
+  sortOrder  Int       @default(0)
+  createdAt  DateTime  @default(now())
+}
+
+/// Project gallery (phase 2): real installs.
+model GalleryProject {
+  id          String          @id @default(cuid())
+  title       String
+  category    ProductCategory
+  suburb      String?
+  description String?
+  images      Json // [{ url, alt, storageKey? }]
+  productIds  String[]
+  published   Boolean         @default(false)
+  sortOrder   Int             @default(0)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Customers, enquiries, tasks
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Customer {
+  id        String   @id @default(cuid())
+  name      String
+  email     String?
+  phone     String?
+  phoneNorm String? // digits only, for matching
+  suburb    String?
+  postcode  String?
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  enquiries Enquiry[]
+  tasks     Task[]
+
+  @@index([email])
+  @@index([phoneNorm])
+}
+
+enum EnquiryType {
+  RUG_ENQUIRY
+  DELIVERY_REQUEST
+  SHORTLIST
+  FLOORING_QUOTE
+  CARPET_QUOTE
+  FLOORING_CARPET_QUOTE
+  CONSULTATION
+  GENERAL
+}
+
+enum EnquiryStatus {
+  NEW
+  CONTACTED
+  QUOTED
+  IN_PROGRESS
+  WON
+  LOST
+}
+
+enum LostReason {
+  PRICE
+  TIMING
+  WENT_ELSEWHERE
+  NO_RESPONSE
+  OTHER
+}
+
+model Enquiry {
+  id           String        @id @default(cuid())
+  reference    String        @unique // e.g. DCH-10042
+  publicToken  String        @unique // unguessable token for the thank-you page
+  type         EnquiryType
+  status       EnquiryStatus @default(NEW)
+  lostReason   LostReason?
+  lostNote     String?
+  customerId   String
+  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  assignedToId String?
+  assignedTo   User?         @relation("EnquiryAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  // Contact snapshot exactly as submitted
+  name             String
+  email            String?
+  phone            String?
+  suburb           String?
+  postcode         String?
+  preferredContact String?
+  message          String?
+  plannedVisit     String?
+
+  details    Json? // journey-specific answers (project, delivery address …)
+  sourcePath String?
+  referrer   String?
+  utm        Json?
+  ipHash     String?
+
+  contactedAt DateTime?
+  closedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  items    EnquiryItem[]
+  files    Upload[]
+  notes    EnquiryNote[]
+  activity EnquiryActivity[]
+  tasks    Task[]
+
+  @@index([status, createdAt])
+  @@index([type, status])
+  @@index([customerId])
+  @@index([ipHash, createdAt])
+}
+
+/// A product (and size) attached to an enquiry. Snapshot fields keep the record
+/// meaningful even if the product is later edited or removed.
+model EnquiryItem {
+  id        String          @id @default(cuid())
+  enquiryId String
+  enquiry   Enquiry         @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  productId String?
+  product   Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variantId String?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  name      String
+  sku       String?
+  sizeLabel String?
+  category  ProductCategory
+  url       String?
+  imageUrl  String?
+  quantity  Int             @default(1)
+
+  @@index([enquiryId])
+}
+
+model EnquiryNote {
+  id        String   @id @default(cuid())
+  enquiryId String
+  enquiry   Enquiry  @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  body      String
+  createdAt DateTime @default(now())
+}
+
+model EnquiryActivity {
+  id        String   @id @default(cuid())
+  enquiryId String
+  enquiry   Enquiry  @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  kind      String // created | status | assigned | note | email | task | file
+  summary   String
+  data      Json?
+  createdAt DateTime @default(now())
+
+  @@index([enquiryId, createdAt])
+}
+
+/// Files customers upload (plans, photos) before the enquiry is submitted.
+/// Unclaimed uploads older than a day are cleaned up.
+model Upload {
+  id         String   @id @default(cuid())
+  storageKey String   @unique
+  filename   String
+  mimeType   String
+  size       Int
+  completed  Boolean  @default(false)
+  enquiryId  String?
+  enquiry    Enquiry? @relation(fields: [enquiryId], references: [id], onDelete: SetNull)
+  ipHash     String?
+  createdAt  DateTime @default(now())
+
+  @@index([enquiryId])
+  @@index([ipHash, createdAt])
+}
+
+model Task {
+  id           String    @id @default(cuid())
+  title        String
+  notes        String?
+  dueAt        DateTime
+  completedAt  DateTime?
+  assignedToId String?
+  assignedTo   User?     @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdById  String?
+  createdBy    User?     @relation("TaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  enquiryId    String?
+  enquiry      Enquiry?  @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  customerId   String?
+  customer     Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([completedAt, dueAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Settings, email, analytics
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Single-row store settings (id = "store"). Read everywhere the header,
+/// footer, Visit Us, thank-you pages and stock labels need them.
+model StoreSettings {
+  id                 String   @id @default("store")
+  storeName          String   @default("Decorug Castle Hill")
+  phone              String   @default("")
+  email              String   @default("")
+  streetAddress      String   @default("")
+  suburb             String   @default("Castle Hill")
+  state              String   @default("NSW")
+  postcode           String   @default("")
+  latitude           Float?
+  longitude          Float?
+  mapsUrl            String?
+  mapEmbedUrl        String?
+  parking            String?
+  publicTransport    String?
+  accessibility      String?
+  /// { mon: { open: "09:00", close: "17:00" } | null, … }
+  openingHours       Json
+  /// [{ date: "2026-12-25", closed: true, note: "Christmas Day" } | { date, open, close, note }]
+  specialHours       Json     @default("[]")
+  holidayNote        String?
+  timezone           String   @default("Australia/Sydney")
+  responseTime       String   @default("within one business day")
+  whyVisitLine       String?
+  socials            Json     @default("{}")
+  deliveryAreas      String?
+  /// ALL | FROM | NONE (decision #1)
+  priceDisplay       String   @default("ALL")
+  inStockThreshold   Int      @default(3)
+  staleStockDays     Int      @default(14)
+  showOutOfStock     Boolean  @default(true)
+  notificationEmails String[]
+  updatedAt          DateTime @updatedAt
+}
+
+model EmailLog {
+  id         String   @id @default(cuid())
+  to         String
+  subject    String
+  template   String
+  status     String // sent | logged | failed
+  provider   String
+  providerId String?
+  error      String?
+  enquiryId  String?
+  html       String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/// First-party conversion events (§15 "What we'll measure").
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  type      String // phone_tap | directions_click | email_click | shortlist_add | finder_complete …
+  path      String?
+  label     String?
+  createdAt DateTime @default(now())
+
+  @@index([type, createdAt])
+}
+
+model Counter {
+  id    String @id
+  value Int
+}

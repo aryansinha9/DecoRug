@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local file storage + generated placeholders
+/storage/
+/public/placeholders/
+!.env.example
