@@ -55,6 +55,15 @@ function supabase() {
   return { url: url.replace(/\/$/, ""), key };
 }
 
+/**
+ * Works with both kinds of Supabase server key: the new secret key (sb_secret_…),
+ * which goes only in the `apikey` header, and the legacy service_role JWT, which
+ * also goes in `Authorization`.
+ */
+function authHeaders(key: string): Record<string, string> {
+  return key.startsWith("sb_") ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
+}
+
 const bucketFor = (v: Visibility) => (v === "public" ? env.publicBucket : env.privateBucket);
 
 export async function putObject(key: string, body: Buffer, contentType: string, visibility: Visibility) {
@@ -62,7 +71,7 @@ export async function putObject(key: string, body: Buffer, contentType: string, 
     const { url, key: sk } = supabase();
     const res = await fetch(`${url}/storage/v1/object/${bucketFor(visibility)}/${key}`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${sk}`, "Content-Type": contentType, "x-upsert": "true" },
+      headers: { ...authHeaders(sk), "Content-Type": contentType, "x-upsert": "true" },
       body: new Uint8Array(body),
     });
     if (!res.ok) throw new Error(`Storage upload failed (${res.status}): ${await res.text()}`);
@@ -88,7 +97,7 @@ export async function deleteObject(key: string, visibility: Visibility) {
       const { url, key: sk } = supabase();
       await fetch(`${url}/storage/v1/object/${bucketFor(visibility)}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${sk}`, "Content-Type": "application/json" },
+        headers: { ...authHeaders(sk), "Content-Type": "application/json" },
         body: JSON.stringify({ prefixes: [key] }),
       });
       return;
@@ -123,7 +132,7 @@ export async function privateDownloadUrl(key: string, uploadId: string): Promise
     const { url, key: sk } = supabase();
     const res = await fetch(`${url}/storage/v1/object/sign/${env.privateBucket}/${key}`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${sk}`, "Content-Type": "application/json" },
+      headers: { ...authHeaders(sk), "Content-Type": "application/json" },
       body: JSON.stringify({ expiresIn: 300 }),
     });
     if (!res.ok) throw new Error(`Could not sign download (${res.status})`);
@@ -154,7 +163,7 @@ export async function createUploadTarget(uploadId: string, key: string) {
     const { url, key: sk } = supabase();
     const res = await fetch(`${url}/storage/v1/object/upload/sign/${env.privateBucket}/${key}`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${sk}`, "Content-Type": "application/json" },
+      headers: { ...authHeaders(sk), "Content-Type": "application/json" },
       body: "{}",
     });
     if (!res.ok) throw new Error(`Could not create upload URL (${res.status})`);

@@ -125,7 +125,8 @@ tests/                      Unit tests for the business rules
    Create two Storage buckets: `public-media` (**public**) and `customer-uploads` (**private**).
 2. **Vercel:** import the repo and set every variable from `.env.example`, with
    `SITE_URL` = the site's own address (not the Supabase URL), a strong `AUTH_SECRET`,
-   `STORAGE_DRIVER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`,
+   `STORAGE_DRIVER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (the `sb_secret_…` key from
+   API Keys, or the legacy service_role key), `CRON_SECRET`,
    and, once Resend is set up, `EMAIL_DRIVER=resend` + `RESEND_API_KEY` + `EMAIL_FROM`.
    Redeploy after changing variables.
 3. **Migrations run automatically:** Vercel uses the `vercel-build` script, which runs
