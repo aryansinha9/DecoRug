@@ -118,18 +118,24 @@ tests/                      Unit tests for the business rules
 
 ## Deploying (Vercel + Supabase)
 
-1. **Supabase:** create a project. Copy the pooled connection string into `DATABASE_URL`
-   (add `?pgbouncer=true`) and the direct one into `DIRECT_URL`.
+1. **Supabase:** create a project. From **Connect**, copy the *Transaction pooler* string
+   (port 6543) into `DATABASE_URL` and add `?pgbouncer=true&connection_limit=1`; copy the
+   *Session pooler* string (port 5432) into `DIRECT_URL`. Replace `[YOUR-PASSWORD]` in both
+   with the database password (URL-encode `@ : / ? # %` if it has any).
    Create two Storage buckets: `public-media` (**public**) and `customer-uploads` (**private**).
 2. **Vercel:** import the repo and set every variable from `.env.example`, with
-   `STORAGE_DRIVER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, a strong
-   `AUTH_SECRET`, `SITE_URL`, `CRON_SECRET`, and `EMAIL_DRIVER=resend` + `RESEND_API_KEY`
-   + `EMAIL_FROM` (verify the sending domain in Resend).
-3. Run `npm run db:deploy` against production once (or add it to the build command).
-4. Create the first owner account. Easiest: run the seed against an empty production
-   database **only if** you then delete the example content, or create a user directly
-   (`npx prisma studio`, with a password hash from `node -e "require('./src/lib/auth/password')…"`).
-   A dedicated "create first owner" script is a good small follow-up.
+   `SITE_URL` = the site's own address (not the Supabase URL), a strong `AUTH_SECRET`,
+   `STORAGE_DRIVER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`,
+   and, once Resend is set up, `EMAIL_DRIVER=resend` + `RESEND_API_KEY` + `EMAIL_FROM`.
+   Redeploy after changing variables.
+3. **Migrations run automatically:** Vercel uses the `vercel-build` script, which runs
+   `prisma migrate deploy` (through `DIRECT_URL`) before `next build`. A wrong database URL
+   therefore fails the build with a clear error instead of breaking the live site.
+   Preview deployments migrate whichever database their variables point at.
+4. **First owner account:** from your own machine, run
+   `DATABASE_URL="<the Session pooler URL>" npm run create-owner` and answer the prompts.
+   Running it again for an existing email makes that account an owner with a new password.
+   (Don't seed production: the seed adds example products and staff.)
 5. `vercel.json` schedules `/api/cron/cleanup` daily (removes abandoned uploads and expired sessions).
 
 ---
