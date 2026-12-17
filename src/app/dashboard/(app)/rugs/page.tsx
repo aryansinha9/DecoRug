@@ -58,9 +58,14 @@ export default async function RugInventoryPage({ searchParams }: PageProps<"/das
     <div>
       <PageTitle title="Rug inventory">
         {can(user.role, "products.edit") && (
-          <Link href="/dashboard/rugs/new" className="btn-primary">
-            Add a rug
-          </Link>
+          <>
+            <Link href="/dashboard/rugs/import" className="btn">
+              Import from spreadsheet
+            </Link>
+            <Link href="/dashboard/rugs/new" className="btn-primary">
+              Add a rug
+            </Link>
+          </>
         )}
       </PageTitle>
       <form className="mb-4 flex flex-wrap gap-2" role="search">
