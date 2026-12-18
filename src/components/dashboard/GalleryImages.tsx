@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useState } from "react";
-import { uploadMedia } from "./media";
+import { UploadError, uploadMedia } from "./media";
 
 export function GalleryImages({ initial }: { initial: { url: string; alt?: string }[] }) {
   const [images, setImages] = useState(initial.map((i) => ({ url: i.url, alt: i.alt ?? "" })));
@@ -42,6 +42,8 @@ export function GalleryImages({ initial }: { initial: { url: string; alt?: strin
               const uploaded = await uploadMedia(files, { purpose: "general" });
               setImages((x) => [...x, ...uploaded.map((u) => ({ url: u.url, alt: "" }))]);
             } catch (err) {
+              // Keep the photos that did upload.
+              if (err instanceof UploadError) setImages((x) => [...x, ...err.files.map((u) => ({ url: u.url, alt: "" }))]);
               setError(err instanceof Error ? err.message : "Upload failed");
             } finally {
               setBusy(false);

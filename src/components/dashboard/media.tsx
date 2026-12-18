@@ -9,13 +9,74 @@ import { ActionForm, Select, Text } from "./form";
 
 const KINDS = ["FULL", "DETAIL", "EDGE", "ROOM", "SCALE", "INSTALLED", "SAMPLE", "OTHER"].map((k) => ({ value: k, label: k.charAt(0) + k.slice(1).toLowerCase() }));
 
-export async function uploadMedia(files: File[], params: Record<string, string>) {
+/**
+ * Hosting (Vercel) rejects any request over 4.5 MB, so files go up one per
+ * request, and each must stay under this after photos are shrunk.
+ */
+const MAX_REQUEST_BYTES = 4.3 * 1024 * 1024;
+
+type UploadedFile = { url: string; id?: string };
+
+/** Some files failed. `files` holds the ones that did upload. */
+export class UploadError extends Error {
+  constructor(
+    message: string,
+    public files: UploadedFile[],
+  ) {
+    super(message);
+  }
+}
+
+async function shrink(file: File) {
+  if (!file.type.startsWith("image/")) return file;
+  let out = await prepareImage(file, 2400, 0.88);
+  if (out.size > MAX_REQUEST_BYTES) out = await prepareImage(out, 2000, 0.75);
+  return out;
+}
+
+async function uploadOne(file: File, params: Record<string, string>): Promise<UploadedFile[]> {
+  const prepared = await shrink(file);
+  if (prepared.size > MAX_REQUEST_BYTES) {
+    throw new Error(`${file.name} is too big to upload (${(prepared.size / 1024 / 1024).toFixed(1)} MB; the limit is 4 MB). Save a smaller copy and try again.`);
+  }
   const fd = new FormData();
-  for (const f of files) fd.append("file", f.type.startsWith("image/") ? await prepareImage(f, 2400, 0.88) : f);
-  const res = await fetch(`/api/dashboard/media?${new URLSearchParams(params)}`, { method: "POST", body: fd });
-  const data = (await res.json()) as { files?: { url: string; id?: string }[]; error?: string };
-  if (!res.ok) throw new Error(data.error ?? "Upload failed");
+  fd.append("file", prepared);
+  let res: Response;
+  try {
+    res = await fetch(`/api/dashboard/media?${new URLSearchParams(params)}`, { method: "POST", body: fd });
+  } catch {
+    throw new Error(`${file.name}: couldn't reach the server. Check your connection and try again.`);
+  }
+  // Errors from the hosting layer (e.g. "too large") aren't JSON, so read text first.
+  const text = await res.text();
+  let data: { files?: UploadedFile[]; error?: string } = {};
+  try {
+    data = JSON.parse(text);
+  } catch {}
+  if (!res.ok) {
+    if (res.status === 413) throw new Error(`${file.name} is too big to upload (the limit is 4 MB).`);
+    const reason = data.error ?? `upload failed (error ${res.status})`;
+    throw new Error(reason.includes(file.name) ? reason : `${file.name}: ${reason}`);
+  }
   return data.files ?? [];
+}
+
+/** Uploads files one at a time. Reports progress, and keeps going past a failed file. */
+export async function uploadMedia(files: File[], params: Record<string, string>, onProgress?: (current: number, total: number) => void) {
+  const uploaded: UploadedFile[] = [];
+  const failed: string[] = [];
+  for (const [i, file] of files.entries()) {
+    onProgress?.(i + 1, files.length);
+    try {
+      uploaded.push(...(await uploadOne(file, params)));
+    } catch (err) {
+      failed.push(err instanceof Error ? err.message : `${file.name}: upload failed`);
+    }
+  }
+  if (failed.length) {
+    throw new UploadError(files.length > 1 ? `Uploaded ${uploaded.length} of ${files.length}. ${failed.join(" ")}` : failed[0], uploaded);
+  }
+  return uploaded;
 }
 
 type Img = { id: string; url: string; alt: string | null; kind: string };
@@ -26,6 +87,7 @@ export function PhotoManager({ productId, images, canEdit }: { productId: string
   const [order, setOrder] = useState(images.map((i) => i.id));
   const [dragging, setDragging] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
   const byId = new Map(images.map((i) => [i.id, i]));
@@ -59,7 +121,7 @@ export function PhotoManager({ productId, images, canEdit }: { productId: string
       {canEdit && (
         <div>
           <label className="btn cursor-pointer">
-            {busy ? "Uploading…" : "Upload photos"}
+            {busy ? progress || "Uploading…" : "Upload photos"}
             <input
               type="file"
               multiple
@@ -73,17 +135,23 @@ export function PhotoManager({ productId, images, canEdit }: { productId: string
                 setBusy(true);
                 setError(null);
                 try {
-                  await uploadMedia(files, { purpose: "product-image", productId });
-                  router.refresh();
+                  await uploadMedia(files, { purpose: "product-image", productId }, (n, total) => setProgress(total > 1 ? `Uploading ${n} of ${total}…` : "Uploading…"));
                 } catch (err) {
                   setError(err instanceof Error ? err.message : "Upload failed");
                 } finally {
+                  // Show whatever did upload, even if some files failed.
+                  router.refresh();
                   setBusy(false);
+                  setProgress("");
                 }
               }}
             />
           </label>
-          <p className="hint">Aim for at least 4: full rug, texture close-up, edge detail, styled room, and one with something for scale. First photo is the main image.</p>
+          <p className="hint">
+            Select several at once if you like. Aim for at least 4: full rug, texture close-up, edge detail, styled room, and one with
+            something for scale. The first photo is the main image. Large photos are shrunk automatically; JPEG, PNG or WebP, up to 4 MB
+            each after shrinking.
+          </p>
           {error && <p className="field-error">{error}</p>}
         </div>
       )}
