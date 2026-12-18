@@ -1,4 +1,5 @@
 import type { PublicVariant, RugSummary } from "@/lib/catalogue/types";
+import { sizeGroup } from "@/lib/sizing";
 
 let n = 0;
 export function variant(p: Partial<PublicVariant> = {}): PublicVariant {
@@ -8,6 +9,7 @@ export function variant(p: Partial<PublicVariant> = {}): PublicVariant {
     id: `v${++n}`,
     sku: `SKU-${n}`,
     key: `${w}x${l}`,
+    sizeGroup: sizeGroup({ widthCm: w, lengthCm: l }).key,
     label: `${w} × ${l} cm`,
     widthCm: w,
     lengthCm: l,

@@ -14,6 +14,7 @@ import {
   type Option,
 } from "@/lib/constants";
 import { sizeKeyLabel } from "@/lib/format";
+import { SIZE_GROUPS } from "@/lib/sizing";
 import { AVAILABILITY_FILTER_LABELS, type StockStatus } from "@/lib/stock";
 import type { PublicVariant, RugSummary } from "./types";
 
@@ -169,7 +170,10 @@ function textMatches(r: RugSummary, q: string) {
 
 function variantMatches(r: RugSummary, v: PublicVariant, f: RugFilters) {
   if (f.size.length) {
+    // Sizes filter by the store's size groups (200 × 300 counts as 200 × 290);
+    // an exact size from an older link still works.
     const sizeOk =
+      f.size.includes(v.sizeGroup) ||
       f.size.includes(v.key) ||
       (f.size.includes("runner") && r.shape === "RUNNER") ||
       (f.size.includes("round") && r.shape === "ROUND");
@@ -271,19 +275,18 @@ function count(rugs: RugSummary[], f: RugFilters) {
  * already selected) so nobody hits a dead end.
  */
 export function buildFacets(rugs: RugSummary[], f: RugFilters): Facet[] {
-  const sizeKeys = new Map<string, number>();
-  let hasRunner = false;
-  let hasRound = false;
+  // One option per size group that has rugs, in the store's order (160 × 230, 200 × 290, 240 × 330, …).
+  const present = new Set<string>();
   for (const r of rugs) {
-    if (r.shape === "RUNNER") hasRunner = true;
-    if (r.shape === "ROUND") hasRound = true;
-    for (const v of r.variants) if (r.shape !== "RUNNER") sizeKeys.set(v.key, area(v));
+    if (r.shape === "RUNNER") present.add("runner");
+    if (r.shape === "ROUND") present.add("round");
+    for (const v of r.variants) present.add(v.sizeGroup);
   }
-  const sizeOptions: Option[] = [...sizeKeys.entries()]
-    .sort((a, b) => a[1] - b[1])
-    .map(([key]) => ({ value: key, label: sizeKeyLabel(key) }));
-  if (hasRunner) sizeOptions.push({ value: "runner", label: "Runner" });
-  if (hasRound && !sizeOptions.some((o) => o.value === "round")) sizeOptions.push({ value: "round", label: "Round" });
+  const sizeOptions: Option[] = SIZE_GROUPS.filter((g) => present.has(g.key)).map((g) => ({ value: g.key, label: g.label }));
+  // Keep an exact size from an older link selectable, so it can be removed.
+  for (const value of f.size) {
+    if (!sizeOptions.some((o) => o.value === value)) sizeOptions.push({ value, label: sizeKeyLabel(value) });
+  }
 
   const defs: { key: ListFilterKey; label: string; options: Option[]; primary: boolean; and?: boolean }[] = [
     { key: "room", label: "Room", options: RUG_ROOMS, primary: true },

@@ -5,6 +5,7 @@ export type PublicVariant = {
   id: string;
   sku: string;
   key: string; // "200x300"
+  sizeGroup: string; // the store's size group: "200x290", "smaller", "runner"…
   label: string; // "200 × 300 cm"
   widthCm: number;
   lengthCm: number;

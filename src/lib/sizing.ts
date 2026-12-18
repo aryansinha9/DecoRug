@@ -97,3 +97,58 @@ export function sizeMatches(
   const [w, l] = requested.split("x").map(Number);
   return Math.abs(rug.widthCm - w) <= 10 && Math.abs(rug.lengthCm - l) <= 10;
 }
+
+// ── The store's size groups (inventory, website size filter) ─────────────────
+
+/**
+ * The store's standard rug sizes, in the order staff think of them. A rug that
+ * is a little bigger or smaller (200 × 300, 240 × 340) belongs to the nearest
+ * standard. Add a size here to give it its own group everywhere.
+ */
+export const STORE_STANDARD_SIZES = [
+  { key: "160x230", widthCm: 160, lengthCm: 230 },
+  { key: "200x290", widthCm: 200, lengthCm: 290 },
+  { key: "240x330", widthCm: 240, lengthCm: 330 },
+] as const;
+
+/** How far a rug can be from a standard size and still count as it. */
+const SIZE_TOLERANCE = { widthCm: 20, lengthCm: 30 };
+
+export type SizeGroup = { key: string; label: string; order: number };
+
+const SMALLEST = STORE_STANDARD_SIZES[0];
+const LARGEST = STORE_STANDARD_SIZES[STORE_STANDARD_SIZES.length - 1];
+
+/** Every group, in display order: the standards first, then everything else. */
+export const SIZE_GROUPS: SizeGroup[] = [
+  ...STORE_STANDARD_SIZES.map((s, i) => ({ key: s.key, label: `${s.widthCm} × ${s.lengthCm}`, order: i })),
+  { key: "smaller", label: `Smaller than ${SMALLEST.widthCm} × ${SMALLEST.lengthCm}`, order: 10 },
+  { key: "larger", label: `Larger than ${LARGEST.widthCm} × ${LARGEST.lengthCm}`, order: 11 },
+  { key: "other", label: "Other sizes", order: 12 },
+  { key: "runner", label: "Runner", order: 13 },
+  { key: "round", label: "Round", order: 14 },
+];
+
+const GROUP_BY_KEY = new Map(SIZE_GROUPS.map((g) => [g.key, g]));
+
+export const sizeGroupLabel = (key: string) => GROUP_BY_KEY.get(key)?.label ?? key;
+
+/** Which of the store's size groups a rug size belongs to. */
+export function sizeGroup(size: { widthCm: number; lengthCm: number }, shape?: string | null): SizeGroup {
+  // Suppliers write sizes either way round; compare short side to short side.
+  const w = Math.min(size.widthCm, size.lengthCm);
+  const l = Math.max(size.widthCm, size.lengthCm);
+  if (shape === "RUNNER" || (w <= 100 && l >= w * 2.5)) return GROUP_BY_KEY.get("runner")!;
+  // Equal sides mean round in this catalogue (see sizeLabel), unless it's marked square-cornered.
+  if (shape === "ROUND" || (w === l && shape !== "RECTANGLE" && shape !== "OTHER")) return GROUP_BY_KEY.get("round")!;
+
+  const near = STORE_STANDARD_SIZES.map((s) => ({ s, dw: Math.abs(w - s.widthCm), dl: Math.abs(l - s.lengthCm) }))
+    .filter((x) => x.dw <= SIZE_TOLERANCE.widthCm && x.dl <= SIZE_TOLERANCE.lengthCm)
+    .sort((a, b) => a.dw + a.dl - (b.dw + b.dl));
+  if (near.length) return GROUP_BY_KEY.get(near[0].s.key)!;
+
+  const area = w * l;
+  if (area < SMALLEST.widthCm * SMALLEST.lengthCm) return GROUP_BY_KEY.get("smaller")!;
+  if (area > LARGEST.widthCm * LARGEST.lengthCm) return GROUP_BY_KEY.get("larger")!;
+  return GROUP_BY_KEY.get("other")!;
+}

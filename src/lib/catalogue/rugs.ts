@@ -3,6 +3,7 @@ import { cache } from "react";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { sizeKey, sizeLabel } from "@/lib/format";
+import { sizeGroup } from "@/lib/sizing";
 import { getSettings, type Settings } from "@/lib/settings";
 import { bestStatus, stockStatus } from "@/lib/stock";
 import type { PublicVariant, RugSummary } from "./types";
@@ -20,6 +21,7 @@ export function toPublicVariants(row: RugRow, settings: Settings, now = new Date
       id: v.id,
       sku: v.sku,
       key: sizeKey(v),
+      sizeGroup: sizeGroup(v, row.shape).key,
       label: sizeLabel(v),
       widthCm: v.widthCm,
       lengthCm: v.lengthCm,

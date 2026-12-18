@@ -7,21 +7,25 @@ import { ImageUrlField } from "@/components/dashboard/media";
 import { PageTitle } from "@/components/dashboard/ui";
 import { deleteCollection, saveCollection } from "@/app/dashboard/actions/content";
 import { requireUser } from "@/lib/auth/session";
-import { getPublishedRugs } from "@/lib/catalogue/rugs";
 import { COLOURS, LIFESTYLE, PILE_HEIGHTS, RUG_MATERIALS, RUG_ROOMS, RUG_SHAPES, RUG_STYLES, TONES } from "@/lib/constants";
 import { db } from "@/lib/db";
 import { sizeKeyLabel } from "@/lib/format";
+import { SIZE_GROUPS } from "@/lib/sizing";
 
 export const metadata: Metadata = { title: "Edit collection" };
 
 export default async function CollectionEditor({ params, searchParams }: PageProps<"/dashboard/collections/[id]">) {
   await requireUser("content.edit");
   const { id } = await params;
-  const [c, rugs] = await Promise.all([id === "new" ? null : db.collection.findUnique({ where: { id } }), getPublishedRugs()]);
+  const c = id === "new" ? null : await db.collection.findUnique({ where: { id } });
   if (id !== "new" && !c) notFound();
   const f = (c?.filters ?? {}) as Record<string, string[] | boolean>;
   const list = (k: string) => (Array.isArray(f[k]) ? (f[k] as string[]) : []);
-  const sizes = Array.from(new Set(rugs.flatMap((r) => r.variants.map((v) => v.key)))).sort();
+  // The store's size groups, plus any exact size an older collection was saved with.
+  const sizeOptions = [
+    ...SIZE_GROUPS.map((g) => ({ value: g.key, label: g.label })),
+    ...list("size").filter((s) => !SIZE_GROUPS.some((g) => g.key === s)).map((s) => ({ value: s, label: sizeKeyLabel(s) })),
+  ];
 
   return (
     <div className="max-w-3xl">
@@ -44,7 +48,7 @@ export default async function CollectionEditor({ params, searchParams }: PagePro
           <MultiCheck name="filter_colour" label="Colour" options={COLOURS} defaultValue={list("colour")} />
           <MultiCheck name="filter_room" label="Room" options={RUG_ROOMS} defaultValue={list("room")} />
           <MultiCheck name="filter_style" label="Style" options={RUG_STYLES} defaultValue={list("style")} />
-          <MultiCheck name="filter_size" label="Size" options={[...sizes.map((s) => ({ value: s, label: sizeKeyLabel(s) })), { value: "runner", label: "Runner" }, { value: "round", label: "Round" }]} defaultValue={list("size")} />
+          <MultiCheck name="filter_size" label="Size" options={sizeOptions} defaultValue={list("size")} />
           <MultiCheck name="filter_material" label="Material" options={RUG_MATERIALS} defaultValue={list("material")} />
           <MultiCheck name="filter_shape" label="Shape" options={RUG_SHAPES} defaultValue={list("shape")} />
           <MultiCheck name="filter_pile" label="Pile" options={PILE_HEIGHTS} defaultValue={list("pile")} />
