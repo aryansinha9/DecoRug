@@ -2,8 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { COLOURS, RUG_ROOMS } from "@/lib/constants";
-import { encodeAnswers, FINDER_BUDGETS, FINDER_STYLES, FINDER_USES, type FinderAnswers } from "@/lib/finder";
+import { RUG_ROOMS } from "@/lib/constants";
+import { encodeAnswers, FINDER_COLOURS, FINDER_MATERIALS, FINDER_STYLES, type FinderAnswers } from "@/lib/finder";
 import { SIZE_PRESETS, STANDARD_SIZES, suggestFromMeasurements, type RoomKind } from "@/lib/sizing";
 import { finderAnswersStore } from "./ShortlistClient";
 
@@ -20,12 +20,14 @@ function Choice({ selected, onClick, children }: { selected: boolean; onClick: (
 }
 
 /**
- * Six questions, one per screen, each with Back and Skip and a progress bar
+ * Five questions, one per screen, each with Back and Skip and a progress bar
  * (§7.1). Answers go into the URL so results are shareable and server-rendered.
  */
-export function FinderWizard({ showBudget, initial }: { showBudget: boolean; initial?: FinderAnswers }) {
+const STEPS = ["room", "size", "style", "colours", "materials"] as const;
+
+export function FinderWizard({ initial }: { initial?: FinderAnswers }) {
   const router = useRouter();
-  const steps = ["room", "size", "style", "colours", "uses", ...(showBudget ? ["budget"] : [])] as const;
+  const steps = STEPS;
   const [step, setStep] = useState(0);
   const [a, setA] = useState<FinderAnswers>(initial ?? {});
   const [sizeMode, setSizeMode] = useState<SizeMode>(null);
@@ -41,8 +43,8 @@ export function FinderWizard({ showBudget, initial }: { showBudget: boolean; ini
     if (step + 1 >= steps.length) finish(merged);
     else setStep(step + 1);
   };
-  const skip = (key: keyof FinderAnswers) => next({ [key]: key === "room" || key === "style" || key === "budget" ? null : [] });
-  const toggle = (key: "colours" | "uses" | "sizes", value: string) =>
+  const skip = (key: keyof FinderAnswers) => next({ [key]: key === "room" || key === "style" ? null : [] });
+  const toggle = (key: "colours" | "materials" | "sizes", value: string) =>
     setA((s) => {
       const list = s[key] ?? [];
       return { ...s, [key]: list.includes(value) ? list.filter((x) => x !== value) : [...list, value] };
@@ -169,47 +171,49 @@ export function FinderWizard({ showBudget, initial }: { showBudget: boolean; ini
       {current === "colours" && (
         <section>
           <h2>What colours?</h2>
-          <p className="mt-1 text-sm muted">Pick as many as you like.</p>
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {COLOURS.map((c) => (
+          <p className="mt-1 text-sm muted">Pick as many as you like. Each covers similar shades.</p>
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {FINDER_COLOURS.map((c) => (
               <Choice key={c.value} selected={!!a.colours?.includes(c.value)} onClick={() => toggle("colours", c.value)}>
-                {c.label}
+                <span className="flex w-full items-center gap-2 text-left">
+                  <span aria-hidden className="h-6 w-6 shrink-0 rounded-full border border-border" style={{ background: c.swatch }} />
+                  <span>
+                    <span className="block">{c.label}</span>
+                    <span className="block text-xs font-normal muted">{c.shades}</span>
+                  </span>
+                </span>
               </Choice>
             ))}
+            <Choice selected={false} onClick={() => next({ colours: [] })}>
+              No preference
+            </Choice>
           </div>
-          <button type="button" className="btn-primary mt-4" onClick={() => next()}>
+          <button type="button" className="btn-primary mt-4" disabled={!a.colours?.length} onClick={() => next()}>
             Next
           </button>
         </section>
       )}
 
-      {current === "uses" && (
+      {current === "materials" && (
         <section>
-          <h2>How will it be used?</h2>
-          <p className="mt-1 text-sm muted">We only match rugs whose details back this up.</p>
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {FINDER_USES.map((u) => (
-              <Choice key={u.value} selected={!!a.uses?.includes(u.value)} onClick={() => toggle("uses", u.value)}>
-                {u.label}
+          <h2>Any preference on material?</h2>
+          <p className="mt-1 text-sm muted">Pick one or more, or choose No preference.</p>
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {FINDER_MATERIALS.map((m) => (
+              <Choice key={m.value} selected={!!a.materials?.includes(m.value)} onClick={() => toggle("materials", m.value)}>
+                <span className="block w-full text-left">
+                  <span className="block">{m.label}</span>
+                  <span className="block text-xs font-normal muted">{m.detail}</span>
+                </span>
               </Choice>
             ))}
+            <Choice selected={false} onClick={() => next({ materials: [] })}>
+              No preference
+            </Choice>
           </div>
-          <button type="button" className="btn-primary mt-4" onClick={() => next()}>
-            {step + 1 >= steps.length ? "See my matches" : "Next"}
+          <button type="button" className="btn-primary mt-4" disabled={!a.materials?.length} onClick={() => next()}>
+            See my matches
           </button>
-        </section>
-      )}
-
-      {current === "budget" && (
-        <section>
-          <h2>Budget?</h2>
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            {FINDER_BUDGETS.map((b) => (
-              <Choice key={b.value} selected={a.budget?.min === b.min && a.budget?.max === b.max} onClick={() => next({ budget: { min: b.min, max: b.max } })}>
-                {b.label}
-              </Choice>
-            ))}
-          </div>
         </section>
       )}
 
@@ -220,7 +224,7 @@ export function FinderWizard({ showBudget, initial }: { showBudget: boolean; ini
         <button
           type="button"
           className="btn-link"
-          onClick={() => skip(({ room: "room", size: "sizes", style: "style", colours: "colours", uses: "uses", budget: "budget" } as const)[current] ?? "room")}
+          onClick={() => skip(({ room: "room", size: "sizes", style: "style", colours: "colours", materials: "materials" } as const)[current])}
         >
           Skip
         </button>

@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Your rug matches", robots: { index: 
 export default async function FinderResultsPage({ searchParams }: PageProps<"/rugs/finder/results">) {
   const answers = decodeAnswers(await searchParams);
   const [rugs, settings] = await Promise.all([getPublishedRugs(), getSettings()]);
-  const result = findRugs(rugs, settings.priceDisplay === "NONE" ? { ...answers, budget: null } : answers);
+  const result = findRugs(rugs, answers);
   const summary = describeAnswers(answers);
 
   return (
@@ -24,7 +24,10 @@ export default async function FinderResultsPage({ searchParams }: PageProps<"/ru
 
       {!result.exact && result.matches.length > 0 && (
         <p className="panel mt-4 text-sm">
-          Nothing matched every answer, so these are the closest{result.relaxed.length ? ` — we relaxed ${result.relaxed.join(" and ")}` : ""}.{" "}
+          {result.exactCount > 0
+            ? `${result.exactCount === 1 ? "The first rug matches" : `The first ${result.exactCount} rugs match`} everything you picked. The rest are close alternatives`
+            : "Nothing matched every answer, so these are the closest"}
+          {result.relaxed.length ? ` (not matching your ${result.relaxed.join(" or ")})` : ""}.{" "}
           <Link href="/contact">Ask our team</Link> — we may have something that isn&apos;t online yet.
         </p>
       )}
