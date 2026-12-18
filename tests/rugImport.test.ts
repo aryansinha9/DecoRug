@@ -52,12 +52,41 @@ describe("buildRugImport", () => {
     expect(r.rugs[0]).toMatchObject({ pileHeight: "LOW", shape: "RECTANGLE", tone: "light", patterned: false, naturalLook: true, lifestyle: ["soft-underfoot"] });
   });
 
-  it("reports bad values with the row number and the allowed words", () => {
-    const [rug] = build("Atlas,Beige; Teal,Silk,Living room,abc,230,,x,1,000.5.5").rugs;
+  it("blocks only real problems, and notes words it couldn't place", () => {
+    const [rug] = build("Atlas,Beige; Zebra,Silk,Living room,abc,230,,x,1,000.5.5").rugs;
     expect(importable(rug)).toBe(false);
-    expect(rug.errors.join(" ")).toMatch(/Row 2: Colours “Teal” isn't one of/);
-    expect(rug.errors.join(" ")).toMatch(/Material “Silk”/);
-    expect(rug.errors.join(" ")).toMatch(/width “abc”.*no product code.*stock “x”/);
+    expect(rug.errors.join(" ")).toMatch(/Row 2: width “abc”.*no product code.*stock “x”/);
+    expect(rug.errors.join(" ")).not.toMatch(/Zebra|Silk/);
+    expect(rug.notes.join(" ")).toMatch(/Colours “Zebra” isn't recognised/);
+    expect(rug.notes.join(" ")).toMatch(/Material “Silk” isn't recognised/);
+    expect(rug).toMatchObject({ colours: ["beige"], material: null });
+  });
+
+  it("reads supplier colours, fibres and pile heights", () => {
+    const r = buildRugImport(
+      parseCsv(
+        [
+          "Rug name,Colours,Material,Pile,Rooms,Style,Width (cm),Length (cm),Product code",
+          "Mughal Ivory,Ivory,Wool; Nylon,,Lounge; Entry,Oriental,160,230,MUG160IVO",
+          "Simplicity Mink,Mink; Cream,Polypropylene,,,,160,230,DL3A0225A_HSA56_160X0230 R",
+          "Simplicity Blues,Light blue; Dark blue,Polypropylene; Polyester,,,,160,230,DL3-B",
+          "Dawn Rust,Rust; Charcoal; Duck egg blue,80% wool / 20% cotton,11 mm,,,160,230,DAW-R",
+          "Eclipse 63379 Botanica,,Polypropylene,25mm,,Shaggy,160,230,",
+        ].join("\n"),
+      ),
+    );
+    expect(r.rugs.every(importable)).toBe(true);
+    const [mughal, mink, blues, dawn, eclipse] = r.rugs;
+    expect(mughal).toMatchObject({ colours: ["cream"], material: "blend", rooms: ["living", "hallway"], styles: ["traditional"] });
+    expect(mink).toMatchObject({ colours: ["brown", "cream"], material: "synthetic" });
+    expect(mink.sizes[0].sku).toBe("DL3A0225A_HSA56_160X0230 R");
+    expect(blues).toMatchObject({ colours: ["blue"], material: "synthetic" });
+    expect(dawn).toMatchObject({ colours: ["orange", "grey", "blue"], material: "blend", pileHeight: "MEDIUM" });
+    expect(eclipse).toMatchObject({ pileHeight: "HIGH", styles: ["textured"] });
+    expect(eclipse.sizes[0]).toMatchObject({ sku: "ECLIPSE-63379-BOTANICA-160X230", generatedCode: true });
+    expect(mink.notes.join(" ")).toMatch(/Colours “Mink; Cream” read as Brown, Cream/);
+    expect(dawn.notes.join(" ")).toMatch(/Pile “11 mm” read as Medium pile/);
+    expect(eclipse.notes.join(" ")).toMatch(/no product code, so it was given ECLIPSE-63379-BOTANICA-160X230/);
   });
 
   it("catches duplicate codes and two different rugs sharing a name", () => {
@@ -67,7 +96,7 @@ describe("buildRugImport", () => {
   });
 
   it("refuses files without the required columns or with orphan rows", () => {
-    expect(buildRugImport(parseCsv("Name,Colour\nAtlas,Beige")).fileErrors.join(" ")).toMatch(/Width \(cm\).*Length \(cm\).*Product code/);
+    expect(buildRugImport(parseCsv("Name,Colour\nAtlas,Beige")).fileErrors.join(" ")).toMatch(/Width \(cm\).*Length \(cm\)/);
     expect(build(",,,,160,230,X-1,1,").fileErrors[0]).toMatch(/Row 2: no rug name/);
     expect(buildRugImport([]).fileErrors).toEqual(["The file is empty."]);
   });

@@ -17,6 +17,7 @@ export type PreviewRug = {
   sizes: { label: string; sku: string; stock: number; price: number | null }[];
   status: "ready" | "exists" | "error";
   errors: string[];
+  notes: string[];
 };
 
 export type RugImportState = ActionState & {
@@ -72,6 +73,7 @@ function toPreview(a: Analysis): Pick<RugImportState, "fileErrors" | "ignoredCol
       name: r.name,
       status: r.status,
       errors: r.errors.length || r.sizes.length ? r.errors : [`Row ${r.row}: no usable sizes.`],
+      notes: r.status === "exists" ? [] : r.notes,
       sizes: r.sizes.map((s) => ({ label: `${s.widthCm} × ${s.lengthCm} cm`, sku: s.sku, stock: s.stock, price: s.priceCents })),
     })),
   };

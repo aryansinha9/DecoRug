@@ -5,7 +5,7 @@
  */
 import type { PileHeight, RugShape } from "@prisma/client";
 import { COLOURS, LIFESTYLE, PILE_HEIGHTS, RUG_MATERIALS, RUG_ROOMS, RUG_SHAPES, RUG_STYLES, TONES, type Option } from "@/lib/constants";
-import { parsePriceToCents } from "@/lib/format";
+import { parsePriceToCents, slugify } from "@/lib/format";
 
 export const MAX_IMPORT_ROWS = 2000;
 
@@ -99,23 +99,23 @@ export const RUG_IMPORT_COLUMNS: ImportColumn[] = [
   { key: "name", header: "Rug name", level: "rug", required: true, help: "Rows with the same name become one rug with several sizes. Leave blank to continue the rug in the row above.", aliases: ["name", "rug", "product name", "product"] },
   { key: "brand", header: "Brand", level: "rug", help: "Optional." },
   { key: "range", header: "Collection / range", level: "rug", help: "The supplier's range name. Optional.", aliases: ["range", "collection", "supplier range"] },
-  { key: "styles", header: "Style", level: "rug", help: "One or more, separated by ;", options: RUG_STYLES, multiple: true, aliases: ["styles"] },
-  { key: "colours", header: "Colours", level: "rug", help: "One or more, separated by ;", options: COLOURS, multiple: true, aliases: ["colour", "color", "colors"] },
+  { key: "styles", header: "Style", level: "rug", help: "One or more, separated by ;. Words like Shaggy, Oriental or Geometric are matched to the nearest style.", options: RUG_STYLES, multiple: true, aliases: ["styles"] },
+  { key: "colours", header: "Colours", level: "rug", help: "One or more, separated by ;. Shades like Ivory, Mink, Charcoal or Light blue are matched to the nearest colour.", options: COLOURS, multiple: true, aliases: ["colour", "color", "colors"] },
   { key: "description", header: "Description", level: "rug", help: "Optional. Markdown works." },
-  { key: "material", header: "Material", level: "rug", help: "One of the listed values.", options: RUG_MATERIALS },
+  { key: "material", header: "Material", level: "rug", help: "Fibres as the supplier lists them, e.g. Polypropylene or Wool; Nylon. Synthetic fibres count as Synthetic, and a mix of fibre types counts as Blend.", options: RUG_MATERIALS, aliases: ["fibre", "fiber", "composition"] },
   { key: "construction", header: "Construction", level: "rug", help: "e.g. Hand-loomed, Machine-made." },
   { key: "origin", header: "Origin", level: "rug", help: "e.g. India. Optional.", aliases: ["made in", "country"] },
-  { key: "pile", header: "Pile", level: "rug", help: "One of the listed values.", options: PILE_HEIGHTS, aliases: ["pile height"] },
+  { key: "pile", header: "Pile", level: "rug", help: "Low, Medium or High, or a height such as 11 mm (under 8 mm is low, under 20 mm medium).", options: PILE_HEIGHTS, aliases: ["pile height"] },
   { key: "shape", header: "Shape", level: "rug", help: "One of the listed values.", options: RUG_SHAPES },
   { key: "tone", header: "Light or dark", level: "rug", help: "One of the listed values.", options: TONES, aliases: ["tone"] },
   { key: "pattern", header: "Pattern", level: "rug", help: "Plain or Patterned.", options: [{ value: "plain", label: "Plain" }, { value: "patterned", label: "Patterned" }], aliases: ["patterned"] },
   { key: "natural", header: "Natural look", level: "rug", help: "Yes or No.", options: YES_NO },
-  { key: "rooms", header: "Rooms", level: "rug", help: "One or more, separated by ;", options: RUG_ROOMS, multiple: true, aliases: ["room", "room suitability"] },
+  { key: "rooms", header: "Rooms", level: "rug", help: "One or more, separated by ;. Lounge, Entry, Study and similar are matched.", options: RUG_ROOMS, multiple: true, aliases: ["room", "room suitability"] },
   { key: "lifestyle", header: "Lifestyle", level: "rug", help: "Only claims you can back up. One or more, separated by ;", options: LIFESTYLE, multiple: true, aliases: ["lifestyle claims"] },
   { key: "care", header: "Care", level: "rug", help: "Verified care information only." },
   { key: "width", header: "Width (cm)", level: "size", required: true, help: "Whole centimetres.", aliases: ["width", "width cm"] },
   { key: "length", header: "Length (cm)", level: "size", required: true, help: "Whole centimetres. For round rugs, the same as the width.", aliases: ["length", "length cm"] },
-  { key: "sku", header: "Product code", level: "size", required: true, help: "Unique for every size.", aliases: ["code", "sku", "product code sku"] },
+  { key: "sku", header: "Product code", level: "size", help: "Your supplier's code, unique for every size. If blank, one is made from the rug name and size.", aliases: ["code", "sku", "product code sku"] },
   { key: "stock", header: "In stock", level: "size", help: "How many you have. Blank means 0.", aliases: ["stock", "qty", "quantity"] },
   { key: "price", header: "Price ($)", level: "size", help: "Optional. Blank means price on enquiry.", aliases: ["price", "rrp"] },
   { key: "madeToOrder", header: "Made to order", level: "size", help: "Yes or No. Blank means No.", options: YES_NO },
@@ -150,6 +150,8 @@ export type ImportedSize = {
   priceCents: number | null;
   madeToOrder: boolean;
   label: string | null;
+  /** True when the file had no code and one was made from the name and size. */
+  generatedCode: boolean;
 };
 
 export type ImportedRug = {
@@ -173,7 +175,10 @@ export type ImportedRug = {
   lifestyle: string[];
   care: string | null;
   sizes: ImportedSize[];
+  /** Problems that stop this rug being imported. */
   errors: string[];
+  /** How words were read, and anything left out. Shown for checking; they don't block the import. */
+  notes: string[];
 };
 
 export type RugImportResult = {
@@ -184,12 +189,132 @@ export type RugImportResult = {
   ignoredColumns: string[];
 };
 
-function matchOption(raw: string, options: Option[]): string | null {
-  const n = norm(raw);
-  return options.find((o) => norm(o.value) === n || norm(o.label) === n)?.value ?? null;
+/**
+ * Everyday and supplier words for each list, so real product data lands on the
+ * website's filter options. Matching ignores capitals, spaces and punctuation.
+ */
+const SYNONYMS: Partial<Record<ColumnKey, Record<string, string[]>>> = {
+  colours: {
+    cream: ["ivory", "bone", "off white", "ecru", "vanilla", "linen", "alabaster", "pearl", "milk", "porcelain", "chalk", "oyster"],
+    beige: ["sand", "taupe", "stone", "camel", "oatmeal", "wheat", "fawn", "biscuit", "latte", "mushroom", "putty", "khaki", "nude", "champagne", "cappuccino"],
+    grey: ["gray", "charcoal", "silver", "steel", "slate", "ash", "graphite", "pewter", "smoke", "dove", "granite", "anthracite", "concrete", "cement", "platinum", "storm", "gunmetal"],
+    brown: ["mink", "chocolate", "coffee", "mocha", "tan", "walnut", "espresso", "cocoa", "caramel", "cognac", "toffee", "bronze", "hazel", "chestnut", "umber", "truffle", "cinnamon brown"],
+    black: ["ebony", "jet", "onyx", "noir"],
+    blue: ["navy", "denim", "indigo", "aqua", "teal", "sky", "duck egg", "cobalt", "azure", "turquoise", "petrol", "sapphire", "cyan", "ocean", "marine", "midnight", "aquatic"],
+    green: ["sage", "olive", "emerald", "mint", "forest", "moss", "jade", "pine", "lime", "eucalyptus", "seafoam", "khaki green"],
+    multi: ["multicolour", "multicolor", "multicoloured", "multicolored", "rainbow", "mixed"],
+    white: ["snow", "optic white", "pure white"],
+    natural: ["undyed", "raw"],
+    orange: ["rust", "terracotta", "copper", "apricot", "peach", "coral", "tangerine", "amber", "spice", "cinnamon", "brick", "clay", "paprika", "pumpkin"],
+    red: ["burgundy", "wine", "maroon", "crimson", "scarlet", "cherry", "ruby", "oxblood", "claret", "merlot"],
+    pink: ["blush", "rose", "fuchsia", "magenta", "salmon"],
+    yellow: ["gold", "mustard", "ochre", "lemon", "saffron", "honey", "butter"],
+    purple: ["plum", "lilac", "mauve", "violet", "lavender", "aubergine", "grape", "amethyst"],
+  },
+  rooms: {
+    living: ["lounge", "family room", "living area", "sitting room", "lounge room"],
+    bedroom: ["bed room", "nursery", "kids room", "childrens room", "guest room"],
+    dining: ["dining room", "dining area"],
+    hallway: ["hall", "entry", "entrance", "entryway", "foyer", "corridor"],
+    office: ["study", "home office", "workspace"],
+    outdoor: ["patio", "balcony", "deck", "alfresco", "verandah", "veranda", "indoor outdoor"],
+  },
+  styles: {
+    contemporary: ["transitional", "current"],
+    modern: ["geometric", "scandi", "scandinavian", "mid century", "retro"],
+    traditional: ["classic", "oriental", "persian", "vintage", "heritage", "medallion", "tribal", "kilim"],
+    minimalist: ["plain", "solid", "simple", "minimal"],
+    textured: ["shag", "shaggy", "loop", "boucle", "high low", "carved", "chunky"],
+    abstract: ["artistic", "painterly"],
+  },
+  shape: {
+    RECTANGLE: ["rectangular", "oblong", "rect"],
+    ROUND: ["circle", "circular"],
+    RUNNER: ["hall runner", "hallway runner"],
+    OTHER: ["oval", "square", "irregular", "organic"],
+  },
+  pile: {
+    LOW: ["low", "short", "flat", "flatweave", "flat weave", "flatwoven", "flat woven"],
+    MEDIUM: ["medium", "mid"],
+    HIGH: ["high", "shag", "shaggy", "plush", "deep"],
+  },
+  tone: { light: ["pale"], mid: ["medium", "middle"], dark: ["deep"] },
+  lifestyle: {
+    "easy-care": ["easy clean", "stain resistant", "low maintenance", "washable"],
+    pets: ["pet friendly", "pet"],
+    kids: ["kid friendly", "child friendly", "kids", "family"],
+    "high-traffic": ["durable", "hard wearing", "hardwearing", "heavy traffic"],
+    "soft-underfoot": ["soft", "plush"],
+  },
+};
+
+/** Shade words dropped when reading a colour: "Dark grey" is Grey, "Pale duck egg" is Blue. */
+const COLOUR_MODIFIERS = new Set(["light", "dark", "pale", "deep", "soft", "warm", "cool", "rich", "bright", "muted", "dusty", "dusky", "burnt", "smoky", "smokey", "washed", "faded", "vintage", "antique", "mid", "medium", "ice", "baby"]);
+
+function lookup(column: ImportColumn, phrase: string): string | null {
+  const n = norm(phrase);
+  if (!n) return null;
+  const direct = column.options?.find((o) => norm(o.value) === n || norm(o.label) === n);
+  if (direct) return direct.value;
+  for (const [value, words] of Object.entries(SYNONYMS[column.key] ?? {})) {
+    if (words.some((w) => norm(w) === n)) return value;
+  }
+  return null;
 }
 
-const allowed = (options: Option[]) => options.map((o) => o.label).join(", ");
+function matchWord(column: ImportColumn, raw: string): string | null {
+  const hit = lookup(column, raw);
+  if (hit || column.key !== "colours") return hit;
+  const words = raw.toLowerCase().split(/[\s-]+/).filter(Boolean);
+  while (words.length > 1 && COLOUR_MODIFIERS.has(words[0])) {
+    words.shift();
+    const h = lookup(column, words.join(" "));
+    if (h) return h;
+  }
+  // "Duck egg blue", "Slate grey": the last word is usually the colour family.
+  return words.length > 1 ? lookup(column, words[words.length - 1]) : null;
+}
+
+const isExact = (column: ImportColumn, raw: string, value: string) => {
+  const n = norm(raw);
+  return column.options?.some((o) => o.value === value && (norm(o.value) === n || norm(o.label) === n)) ?? false;
+};
+
+const labelOf = (column: ImportColumn, value: string) => column.options?.find((o) => o.value === value)?.label ?? value;
+
+/** Fibre keywords for each material family. A mix of families is a Blend. */
+const FIBRES: [string, string[]][] = [
+  ["synthetic", ["polypropylene", "polyprop", "olefin", "nylon", "polyamide", "polyester", "pet", "viscose", "rayon", "acrylic", "microfibre", "microfiber", "synthetic", "art silk", "bamboo silk", "faux silk", "artificial silk", "triexta", "pp", "lurex"]],
+  ["wool", ["wool", "merino"]],
+  ["cotton", ["cotton", "chenille"]],
+  ["jute", ["jute", "sisal", "seagrass", "hemp", "abaca", "coir"]],
+  ["blend", ["blend", "mixed"]],
+];
+
+function readMaterial(raw: string): { value: string | null; unknown: string[] } {
+  const parts = raw
+    .toLowerCase()
+    .split(/[;,|/&+]|\band\b/)
+    .map((p) => p.replace(/\d+(\.\d+)?\s*%/g, "").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const families = new Set<string>();
+  const unknown: string[] = [];
+  for (const part of parts) {
+    const family = FIBRES.find(([, words]) => words.some((w) => new RegExp(`\\b${w}\\b`).test(part)))?.[0];
+    if (family) families.add(family);
+    else unknown.push(part);
+  }
+  if (families.has("blend") || families.size + (families.size ? unknown.length : 0) > 1) return { value: "blend", unknown };
+  return { value: [...families][0] ?? null, unknown };
+}
+
+/** "11 mm", "1.5 cm" → a pile band. Under 8 mm is low, under 20 mm medium, otherwise high. */
+function pileFromHeight(raw: string): PileHeight | null {
+  const m = raw.match(/(\d+(?:\.\d+)?)\s*(mm|cm)\b/i);
+  if (!m) return null;
+  const mm = Number(m[1]) * (m[2].toLowerCase() === "cm" ? 10 : 1);
+  return mm < 8 ? "LOW" : mm < 20 ? "MEDIUM" : "HIGH";
+}
 
 function parseYesNo(raw: string): boolean | null | "invalid" {
   const n = norm(raw);
@@ -257,7 +382,7 @@ export function buildRugImport(table: string[][]): RugImportResult {
         rug = {
           row: rowNumber, name, brand: null, range: null, styles: [], colours: [], description: null, material: null,
           construction: null, origin: null, pileHeight: null, shape: null, tone: null, patterned: null, naturalLook: null,
-          rooms: [], lifestyle: [], care: null, sizes: [], errors: [],
+          rooms: [], lifestyle: [], care: null, sizes: [], errors: [], notes: [],
         };
         if (name.length < 2 || name.length > 120) rug.errors.push(`Row ${rowNumber}: the name must be 2–120 characters.`);
         byName.set(key, rug);
@@ -296,7 +421,14 @@ export function buildRugImport(table: string[][]): RugImportResult {
     const lengthCm = parseCm(get("length"));
     if (widthCm == null) sizeProblems.push(get("width") ? `width “${get("width")}” isn't a number of centimetres` : "no width");
     if (lengthCm == null) sizeProblems.push(get("length") ? `length “${get("length")}” isn't a number of centimetres` : "no length");
-    const sku = get("sku").toUpperCase().replace(/\s+/g, "");
+    // Codes are kept as written (spaces included), just in capitals.
+    let sku = get("sku").toUpperCase().replace(/\s+/g, " ");
+    const generatedCode = !sku && widthCm != null && lengthCm != null;
+    if (generatedCode) {
+      const base = `${slugify(rug.name).toUpperCase().slice(0, 45)}-${widthCm}X${lengthCm}`;
+      sku = base;
+      for (let n = 2; skuRows.has(sku); n++) sku = `${base}-${n}`;
+    }
     if (!sku) sizeProblems.push("no product code");
     else if (sku.length > 60) sizeProblems.push("the product code is too long");
     else if (skuRows.has(sku)) sizeProblems.push(`product code ${sku} is also on row ${skuRows.get(sku)}`);
@@ -315,6 +447,7 @@ export function buildRugImport(table: string[][]): RugImportResult {
       rug.errors.push(`Row ${rowNumber}: ${sizeProblems.join("; ")}.`);
       return;
     }
+    if (generatedCode) rug.notes.push(`Row ${rowNumber}: no product code, so it was given ${sku}. You can change it later.`);
     rug.sizes.push({
       row: rowNumber,
       widthCm: widthCm!,
@@ -324,6 +457,7 @@ export function buildRugImport(table: string[][]): RugImportResult {
       priceCents,
       madeToOrder: mto === true,
       label: label ? label.slice(0, 80) : null,
+      generatedCode,
     });
   });
 
@@ -332,23 +466,34 @@ export function buildRugImport(table: string[][]): RugImportResult {
 
 function applyRugField(rug: ImportedRug, key: ColumnKey, raw: string, row: number) {
   const column = RUG_IMPORT_COLUMNS.find((c) => c.key === key)!;
-  const bad = (value: string) => rug.errors.push(`Row ${row}: ${column.header} “${value}” isn't one of: ${allowed(column.options!)}.`);
+  // Words that aren't recognised are left out (and listed), rather than blocking the rug.
+  const leftOut = (values: string[]) =>
+    rug.notes.push(`Row ${row}: ${column.header} ${values.map((v) => `“${v}”`).join(", ")} ${values.length === 1 ? "isn't" : "aren't"} recognised, so ${values.length === 1 ? "it was" : "they were"} left out.`);
+  const readAs = (labels: string[]) => rug.notes.push(`${column.header} “${raw}” read as ${labels.join(", ")}.`);
+
   const one = () => {
-    const v = matchOption(raw, column.options!);
-    if (!v) bad(raw);
+    const v = matchWord(column, raw);
+    if (!v) leftOut([raw]);
+    else if (!isExact(column, raw, v)) readAs([labelOf(column, v)]);
     return v;
   };
-  const many = () =>
-    raw
-      .split(/[;,|]/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .flatMap((part) => {
-        const v = matchOption(part, column.options!);
-        if (!v) bad(part);
-        return v ? [v] : [];
-      })
-      .filter((v, i, all) => all.indexOf(v) === i);
+  const many = () => {
+    const parts = raw.split(/[;,|/&+]/).map((p) => p.trim()).filter(Boolean);
+    const values: string[] = [];
+    const unknown: string[] = [];
+    let interpreted = false;
+    for (const part of parts) {
+      const v = matchWord(column, part);
+      if (!v) unknown.push(part);
+      else {
+        if (!isExact(column, part, v)) interpreted = true;
+        if (!values.includes(v)) values.push(v);
+      }
+    }
+    if (interpreted && values.length) readAs(values.map((v) => labelOf(column, v)));
+    if (unknown.length) leftOut(unknown);
+    return values;
+  };
   const text = (max: number) => raw.slice(0, max);
 
   switch (key) {
@@ -362,19 +507,36 @@ function applyRugField(rug: ImportedRug, key: ColumnKey, raw: string, row: numbe
     case "colours": rug.colours = many(); break;
     case "rooms": rug.rooms = many(); break;
     case "lifestyle": rug.lifestyle = many(); break;
-    case "material": rug.material = one(); break;
-    case "pile": rug.pileHeight = one() as PileHeight | null; break;
     case "shape": rug.shape = one() as RugShape | null; break;
     case "tone": rug.tone = one(); break;
+    case "material": {
+      const { value, unknown } = readMaterial(raw);
+      rug.material = value;
+      if (!value) leftOut([raw]);
+      else {
+        if (!isExact(column, raw, value)) readAs([labelOf(column, value)]);
+        if (unknown.length) leftOut(unknown);
+      }
+      break;
+    }
+    case "pile": {
+      const byHeight = lookup(column, raw) ? null : pileFromHeight(raw);
+      if (byHeight) {
+        rug.pileHeight = byHeight;
+        readAs([labelOf(column, byHeight)]);
+      } else rug.pileHeight = one() as PileHeight | null;
+      break;
+    }
     case "pattern": {
-      const v = matchOption(raw, column.options!) ?? (parseYesNo(raw) === true ? "patterned" : parseYesNo(raw) === false ? "plain" : null);
-      if (!v) bad(raw);
+      const yn = parseYesNo(raw);
+      const v = lookup(column, raw) ?? (yn === true ? "patterned" : yn === false ? "plain" : null);
+      if (!v) leftOut([raw]);
       rug.patterned = v == null ? null : v === "patterned";
       break;
     }
     case "natural": {
       const v = parseYesNo(raw);
-      if (v === "invalid") bad(raw);
+      if (v === "invalid") leftOut([raw]);
       else rug.naturalLook = v;
       break;
     }

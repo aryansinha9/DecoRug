@@ -28,6 +28,11 @@ export const COLOURS = opts([
   ["multi", "Multi"],
   ["white", "White"],
   ["natural", "Natural"],
+  ["orange", "Orange & rust"],
+  ["red", "Red"],
+  ["pink", "Pink"],
+  ["yellow", "Yellow & gold"],
+  ["purple", "Purple"],
 ]);
 
 export const RUG_STYLES = opts([

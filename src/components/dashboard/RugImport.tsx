@@ -126,6 +126,12 @@ export function RugImport() {
                   </>
                 )}
               </p>
+              {rugs.some((r) => r.notes.length) && (
+                <p className="text-sm muted">
+                  Grey notes show how words in your file were read, for example Ivory as Cream or Polypropylene as Synthetic. They
+                  don&apos;t stop the import; you can change any of it on the rug&apos;s page afterwards.
+                </p>
+              )}
               <div className="overflow-x-auto">
                 <table className="table">
                   <thead>
@@ -155,6 +161,13 @@ export function RugImport() {
                             <ul className="mt-1 list-disc pl-4 text-xs">
                               {r.errors.map((e) => (
                                 <li key={e}>{e}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {r.notes.length > 0 && (
+                            <ul className="mt-1 list-disc pl-4 text-xs text-foreground opacity-70">
+                              {r.notes.map((n) => (
+                                <li key={n}>{n}</li>
                               ))}
                             </ul>
                           )}
