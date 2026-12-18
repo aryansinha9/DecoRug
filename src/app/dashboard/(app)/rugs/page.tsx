@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { Prisma, ProductStatus } from "@prisma/client";
+import { ExpandAllButtons, InventoryGroup } from "@/components/dashboard/InventoryGroups";
 import { PageTitle, Empty } from "@/components/dashboard/ui";
 import { StockControl } from "@/components/dashboard/StockControl";
 import { can } from "@/lib/auth/permissions";
@@ -88,6 +89,7 @@ export default async function RugInventoryPage({ searchParams }: PageProps<"/das
       .sort((a, b) => (a === NO_RANGE ? 1 : b === NO_RANGE ? -1 : byText(rangeLabel(a), rangeLabel(b))))
       .map((range) => ({
         range,
+        units: inGroup.filter((r) => r.range === range).reduce((n, r) => n + (r.variant.active ? r.variant.stock : 0), 0),
         rows: inGroup
           .filter((r) => r.range === range)
           .sort((a, b) => byText(a.rug.name, b.rug.name) || a.variant.widthCm * a.variant.lengthCm - b.variant.widthCm * b.variant.lengthCm),
@@ -97,6 +99,8 @@ export default async function RugInventoryPage({ searchParams }: PageProps<"/das
 
   const rugCount = new Set(rows.map((r) => r.rug.id)).size + noSizes.length;
   const anyFilter = Boolean(q || filter || sizeFilter || rangeFilter);
+  // A search or a narrow filter opens every group so the results are visible.
+  const showAll = Boolean(q || sizeFilter || rangeFilter || filter === "low" || filter === "stale");
 
   return (
     <div>
@@ -151,86 +155,108 @@ export default async function RugInventoryPage({ searchParams }: PageProps<"/das
         about 20–30 cm of a standard size (e.g. 200 × 300) is grouped with it. Tap −1 / +1 to change stock; the website updates straight away.
       </p>
 
-      {sections.length > 1 && (
-        <nav className="mb-4 flex flex-wrap gap-2 text-sm" aria-label="Jump to size">
-          {sections.map((s) => (
-            <a key={s.group.key} href={`#size-${s.group.key}`} className="btn btn-sm">
-              {s.group.label} <span className="muted">({s.count})</span>
-            </a>
-          ))}
-        </nav>
+      {sections.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          {sections.length > 1 ? (
+            <nav className="flex flex-wrap gap-2 text-sm" aria-label="Jump to size">
+              {sections.map((s) => (
+                <a key={s.group.key} href={`#size-${s.group.key}`} className="btn btn-sm">
+                  {s.group.label} <span className="muted">({s.count})</span>
+                </a>
+              ))}
+            </nav>
+          ) : (
+            <span />
+          )}
+          <ExpandAllButtons />
+        </div>
       )}
 
       {sections.length === 0 && noSizes.length === 0 ? (
         <Empty>No rugs match.</Empty>
       ) : (
-        <div className="space-y-8">
+        <div className="space-y-4">
           {sections.map((s) => (
-            <section key={s.group.key} id={`size-${s.group.key}`} className="scroll-mt-4">
-              <h2 className="mb-2 flex flex-wrap items-baseline gap-x-3 text-xl">
-                {s.group.label}
-                <span className="text-sm font-normal muted">
-                  {s.count} {s.count === 1 ? "rug" : "rugs"} · {s.units} in stock
-                </span>
-              </h2>
-              <div className="space-y-4">
-                {s.ranges.map(({ range, rows: rangeRows }) => (
-                  <div key={range} className="card p-3">
-                    <h3 className="text-base">
-                      {rangeLabel(range)} <span className="text-sm font-normal muted">({rangeRows.length})</span>
-                    </h3>
-                    <div className="overflow-x-auto">
-                      <table className="table mt-1">
-                        <thead>
-                          <tr>
-                            <th>Rug</th>
-                            <th>Size</th>
-                            <th className="hidden md:table-cell">Code</th>
-                            <th className="hidden sm:table-cell">Price</th>
-                            <th>Customers see</th>
-                            <th>Stock</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {rangeRows.map(({ rug, variant: v }) => {
-                            const status = stockStatus(v, settings.stockRules);
-                            return (
-                              <tr key={v.id} className={v.active ? "" : "opacity-50"}>
-                                <td>
-                                  <Link href={`/dashboard/products/${rug.id}`} className="font-medium">
-                                    {rug.name}
-                                  </Link>
-                                  <span className="block text-xs muted">
-                                    {[
-                                      rug.status !== "PUBLISHED" && rug.status.toLowerCase(),
-                                      rug.featured && "★ featured",
-                                      rug.images.length === 0 && "no photos",
-                                      !v.active && "size hidden",
-                                    ]
-                                      .filter(Boolean)
-                                      .join(" · ")}
-                                  </span>
-                                </td>
-                                <td className="whitespace-nowrap">{sizeLabel(v)}</td>
-                                <td className="hidden font-mono text-xs md:table-cell">{v.sku}</td>
-                                <td className="hidden sm:table-cell">{formatPrice(v.priceCents) ?? "—"}</td>
-                                <td>
-                                  <span className={`badge badge-${status.toLowerCase()}`}>{STOCK_LABELS[status]}</span>
-                                  <p className={`text-xs ${isStale(v.stockCheckedAt, settings.stockRules) ? "text-danger" : "muted"}`}>
-                                    Checked {relativeDays(v.stockCheckedAt)}
-                                  </p>
-                                </td>
-                                <td>{canStock ? <StockControl variantId={v.id} stock={v.stock} compact /> : v.stock}</td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+            <InventoryGroup
+              key={s.group.key}
+              id={`size-${s.group.key}`}
+              level="size"
+              forceOpen={showAll}
+              summary={
+                <>
+                  <span>{s.group.label}</span>
+                  <span className="text-sm font-normal muted">
+                    {s.count} {s.count === 1 ? "rug" : "rugs"} · {s.units} in stock · {s.ranges.length} {s.ranges.length === 1 ? "range" : "ranges"}
+                  </span>
+                </>
+              }
+            >
+              {s.ranges.map(({ range, units, rows: rangeRows }) => (
+                <InventoryGroup
+                  key={range}
+                  id={`size-${s.group.key}--${range.replace(/[^a-z0-9]+/g, "-")}`}
+                  level="range"
+                  forceOpen={showAll}
+                  summary={
+                    <>
+                      <span className="font-semibold">{rangeLabel(range)}</span>
+                      <span className="text-sm font-normal muted">
+                        {rangeRows.length} {rangeRows.length === 1 ? "rug" : "rugs"} · {units} in stock
+                      </span>
+                    </>
+                  }
+                >
+                  <div className="overflow-x-auto">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Rug</th>
+                          <th>Size</th>
+                          <th className="hidden md:table-cell">Code</th>
+                          <th className="hidden sm:table-cell">Price</th>
+                          <th>Customers see</th>
+                          <th>Stock</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rangeRows.map(({ rug, variant: v }) => {
+                          const status = stockStatus(v, settings.stockRules);
+                          return (
+                            <tr key={v.id} className={v.active ? "" : "opacity-50"}>
+                              <td>
+                                <Link href={`/dashboard/products/${rug.id}`} className="font-medium">
+                                  {rug.name}
+                                </Link>
+                                <span className="block text-xs muted">
+                                  {[
+                                    rug.status !== "PUBLISHED" && rug.status.toLowerCase(),
+                                    rug.featured && "★ featured",
+                                    rug.images.length === 0 && "no photos",
+                                    !v.active && "size hidden",
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap">{sizeLabel(v)}</td>
+                              <td className="hidden font-mono text-xs md:table-cell">{v.sku}</td>
+                              <td className="hidden sm:table-cell">{formatPrice(v.priceCents) ?? "—"}</td>
+                              <td>
+                                <span className={`badge badge-${status.toLowerCase()}`}>{STOCK_LABELS[status]}</span>
+                                <p className={`text-xs ${isStale(v.stockCheckedAt, settings.stockRules) ? "text-danger" : "muted"}`}>
+                                  Checked {relativeDays(v.stockCheckedAt)}
+                                </p>
+                              </td>
+                              <td>{canStock ? <StockControl variantId={v.id} stock={v.stock} compact /> : v.stock}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
-                ))}
-              </div>
-            </section>
+                </InventoryGroup>
+              ))}
+            </InventoryGroup>
           ))}
 
           {noSizes.length > 0 && (
